@@ -49,7 +49,7 @@ app.MapGet("/health", async (NpgsqlDataSource ds, CancellationToken ct) => {
     await cmd.ExecuteScalarAsync(ct);
     return Results.Ok(new { status = "ok", mode = "demo" });
 });
-app.MapPost("/api/auth/login", (LoginRequest req) => {
+app.MapPost("/api/auth/login", IResult (LoginRequest req) => {
     if (req.Password is null || req.Password.Length > 256 || req.Username != "admin" ||
         hasher.VerifyHashedPassword("admin", adminHash, req.Password) == PasswordVerificationResult.Failed)
         return Results.Unauthorized();
@@ -66,7 +66,7 @@ app.MapGet("/api/treatments", async (NpgsqlDataSource ds, CancellationToken ct) 
     while (await r.ReadAsync(ct)) rows.Add(new { id=r.GetString(0), name=r.GetString(1), price=r.GetDecimal(2), minutes=r.GetInt32(3) });
     return Results.Ok(rows);
 });
-app.MapPost("/api/appointments", async (BookingRequest req, NpgsqlDataSource ds, CancellationToken ct) => {
+app.MapPost("/api/appointments", async Task<IResult> (BookingRequest req, NpgsqlDataSource ds, CancellationToken ct) => {
     if (string.IsNullOrWhiteSpace(req.Alias) || req.Alias.Length > 80 || !req.Alias.StartsWith("Demo ", StringComparison.OrdinalIgnoreCase) ||
         string.IsNullOrWhiteSpace(req.TreatmentId) || req.TreatmentId.Length > 64)
         return Results.BadRequest(new { error = "Use a fictional alias starting with Demo." });
@@ -98,7 +98,7 @@ admin.MapGet("/appointments", async (NpgsqlDataSource ds, CancellationToken ct) 
     while(await r.ReadAsync(ct)) rows.Add(new {id=r.GetGuid(0),treatmentId=r.GetString(1),alias=r.GetString(2),startAt=r.GetDateTime(3),endAt=r.GetDateTime(4),status=r.GetString(5)});
     return Results.Ok(rows);
 });
-admin.MapPatch("/appointments/{id:guid}", async (Guid id, StatusRequest req, NpgsqlDataSource ds, CancellationToken ct) => {
+admin.MapPatch("/appointments/{id:guid}", async Task<IResult> (Guid id, StatusRequest req, NpgsqlDataSource ds, CancellationToken ct) => {
     if (req.Status is not ("Pending" or "Confirmed" or "Completed" or "Cancelled")) return Results.BadRequest();
     await using var cmd=ds.CreateCommand("UPDATE appointments SET status=@s WHERE id=@id");
     cmd.Parameters.AddWithValue("s",req.Status); cmd.Parameters.AddWithValue("id",id);
