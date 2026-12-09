@@ -8,6 +8,19 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: lumina
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: lumina_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U lumina -d lumina_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -15,3 +28,23 @@ jobs:
           dotnet-version: '10.0.x'
       - run: dotnet restore backend/Lumina.Api.csproj
       - run: dotnet build backend/Lumina.Api.csproj --configuration Release --no-restore
+      - name: Migrate isolated database
+        env:
+          PGPASSWORD: ci-only-password
+        run: psql -h localhost -U lumina -d lumina_test -v ON_ERROR_STOP=1 -f backend/schema.sql
+      - name: Run API integration smoke tests
+        shell: bash
+        run: |
+          export DEMO_PASSWORD="$(openssl rand -hex 24)"
+          export ConnectionStrings__Clinic="Host=127.0.0.1;Port=5432;Database=lumina_test;Username=lumina;Password=ci-only-password"
+          export Admin__PasswordHash="$(printf '%s\n' "$DEMO_PASSWORD" | dotnet backend/bin/Release/net10.0/Lumina.Api.dll --hash-password)"
+          export Jwt__Key="$(openssl rand -base64 32)"
+          export ASPNETCORE_URLS=http://127.0.0.1:8080
+          dotnet backend/bin/Release/net10.0/Lumina.Api.dll > api.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat api.log' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null; then break; fi
+            sleep 1
+          done
+          python3 backend/smoke_test.py
